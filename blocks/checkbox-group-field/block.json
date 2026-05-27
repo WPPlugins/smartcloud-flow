@@ -2,7 +2,7 @@
   "$schema": "https://schemas.wp.org/trunk/block.json",
   "apiVersion": 3,
   "name": "smartcloud-flow/checkbox-group-field",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Checkbox group field",
   "category": "smartcloud-flow",
   "parent": [
@@ -49,6 +49,26 @@
       "type": "string",
       "default": "Option 1|option1\nOption 2|option2"
     },
+    "manualOptionsText": {
+      "type": "string",
+      "default": ""
+    },
+    "clearAllEnabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "clearAllLabel": {
+      "type": "string",
+      "default": "Clear all"
+    },
+    "clearAllValue": {
+      "type": "string",
+      "default": "__clear_all__"
+    },
+    "exclusiveValuesText": {
+      "type": "string",
+      "default": ""
+    },
     "optionsSource": {
       "type": "string",
       "default": "static",
@@ -83,6 +103,14 @@
       "default": ""
     },
     "apiValuePath": {
+      "type": "string",
+      "default": ""
+    },
+    "apiSelectedPath": {
+      "type": "string",
+      "default": ""
+    },
+    "apiSelectedValue": {
       "type": "string",
       "default": ""
     },

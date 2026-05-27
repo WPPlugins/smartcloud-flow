@@ -102,6 +102,14 @@
       "type": "string",
       "default": ""
     },
+    "apiSelectedPath": {
+      "type": "string",
+      "default": ""
+    },
+    "apiSelectedValue": {
+      "type": "string",
+      "default": ""
+    },
     "cacheEnabled": {
       "type": "boolean",
       "default": true

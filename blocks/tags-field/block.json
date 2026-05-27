@@ -122,6 +122,14 @@
       "type": "string",
       "default": ""
     },
+    "apiSelectedPath": {
+      "type": "string",
+      "default": ""
+    },
+    "apiSelectedValue": {
+      "type": "string",
+      "default": ""
+    },
     "cacheEnabled": {
       "type": "boolean",
       "default": true
@@ -129,6 +137,18 @@
     "cacheTTL": {
       "type": "number",
       "default": 3600
+    },
+    "clearAllEnabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "clearAllLabel": {
+      "type": "string",
+      "default": "Clear all"
+    },
+    "clearAllValue": {
+      "type": "string",
+      "default": "__clear_all__"
     },
     "autocompleteMinChars": {
       "type": "number",
