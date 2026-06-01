@@ -23,6 +23,7 @@ if (file_exists(filename: SMARTCLOUD_WPSUITE_PATH . 'model.php')) {
 const VERSION_WEBCRYPTO = '1.1.5';
 const VERSION_AMPLIFY = '1.1.6';
 const VERSION_MANTINE = '1.0.8';
+const WPSUITE_THEME_CSS_FILENAME = 'wpsuite-theme.css';
 
 class HubAdmin
 {
@@ -35,6 +36,7 @@ class HubAdmin
             lastUpdate: 0,
             subscriber: false,
             siteKey: '',
+            wpsuiteThemeCss: '',
             reCaptchaPublicKey: '',
             useRecaptchaNet: false,
             useRecaptchaEnterprise: false,
@@ -47,6 +49,7 @@ class HubAdmin
             $this->siteSettings->lastUpdate ??= 0;
             $this->siteSettings->subscriber ??= false;
             $this->siteSettings->siteKey ??= '';
+            $this->siteSettings->wpsuiteThemeCss ??= '';
             $this->siteSettings->reCaptchaPublicKey ??= '';
             $this->siteSettings->useRecaptchaNet ??= false;
             $this->siteSettings->useRecaptchaEnterprise ??= false;
@@ -74,10 +77,10 @@ class HubAdmin
      */
     public function addMainScript(): void
     {
-        $upload_info = wp_upload_dir();
+        $upload_paths = $this->getHubUploadPaths();
         $data = array(
             'restUrl' => rest_url(SMARTCLOUD_WPSUITE_SLUG . '/v1'),
-            'uploadUrl' => trailingslashit($upload_info['baseurl']) . SMARTCLOUD_WPSUITE_SLUG . '/',
+            'uploadUrl' => $upload_paths['url'],
             'nonce' => wp_create_nonce('wp_rest'),
             'siteSettings' => array(
                 'accountId' => $this->siteSettings->accountId,
@@ -85,6 +88,7 @@ class HubAdmin
                 'siteKey' => is_admin() ? $this->siteSettings->siteKey : '',
                 'lastUpdate' => $this->siteSettings->lastUpdate,
                 'subscriber' => $this->siteSettings->subscriber,
+                'wpsuiteThemeCss' => $this->siteSettings->wpsuiteThemeCss,
                 'reCaptchaPublicKey' => $this->siteSettings->reCaptchaPublicKey,
                 'useRecaptchaNet' => $this->siteSettings->useRecaptchaNet,
                 'useRecaptchaEnterprise' => $this->siteSettings->useRecaptchaEnterprise,
@@ -275,18 +279,20 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
     public function updateSiteSettings(WP_REST_Request $request)
     {
         $settings_param = json_decode($request->get_body());
+        $wpsuite_theme_css = $this->normalizeThemeCssValue($settings_param->wpsuiteThemeCss ?? null);
 
         if ($settings_param->accountId) {
             $this->siteSettings = new SiteSettings(
-                $settings_param->accountId,
-                $settings_param->siteId,
-                $settings_param->lastUpdate,
-                $settings_param->subscriber,
-                $settings_param->siteKey,
-                $settings_param->reCaptchaPublicKey ?? '',
-                $settings_param->useRecaptchaNet ?? false,
-                $settings_param->useRecaptchaEnterprise ?? false,
-                $settings_param->renderRecaptchaProvider ?? true
+                accountId: $settings_param->accountId,
+                siteId: $settings_param->siteId,
+                lastUpdate: $settings_param->lastUpdate,
+                subscriber: $settings_param->subscriber,
+                siteKey: $settings_param->siteKey,
+                wpsuiteThemeCss: $wpsuite_theme_css,
+                reCaptchaPublicKey: $settings_param->reCaptchaPublicKey ?? '',
+                useRecaptchaNet: $settings_param->useRecaptchaNet ?? false,
+                useRecaptchaEnterprise: $settings_param->useRecaptchaEnterprise ?? false,
+                renderRecaptchaProvider: $settings_param->renderRecaptchaProvider ?? true
             );
 
             update_option(SMARTCLOUD_WPSUITE_SLUG . '/site-settings', $this->siteSettings);
@@ -297,6 +303,7 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
                 lastUpdate: 0,
                 subscriber: false,
                 siteKey: '',
+                wpsuiteThemeCss: $wpsuite_theme_css,
                 reCaptchaPublicKey: $settings_param->reCaptchaPublicKey ?? '',
                 useRecaptchaNet: $settings_param->useRecaptchaNet ?? false,
                 useRecaptchaEnterprise: $settings_param->useRecaptchaEnterprise ?? false,
@@ -304,6 +311,8 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
             );
             update_option(SMARTCLOUD_WPSUITE_SLUG . '/site-settings', $this->siteSettings);
         }
+
+        $this->persistWpsuiteThemeCss($wpsuite_theme_css);
 
         if ($settings_param->subscriber) {
             $this->reloadConfig(
@@ -325,6 +334,41 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
         }
 
         add_action('rest_api_init', array($this, 'initRestApi'));
+    }
+
+    private function getHubUploadPaths(): array
+    {
+        $upload_dir_info = wp_upload_dir();
+
+        return array(
+            'dir' => trailingslashit($upload_dir_info['basedir']) . SMARTCLOUD_WPSUITE_SLUG . '/',
+            'url' => trailingslashit($upload_dir_info['baseurl']) . SMARTCLOUD_WPSUITE_SLUG . '/',
+        );
+    }
+
+    private function normalizeThemeCssValue(mixed $value): string
+    {
+        if (!is_string($value)) {
+            return '';
+        }
+
+        return str_replace(array("\r\n", "\r"), "\n", trim($value));
+    }
+
+    private function persistWpsuiteThemeCss(string $css): void
+    {
+        $upload_paths = $this->getHubUploadPaths();
+        $css_path = $upload_paths['dir'] . WPSUITE_THEME_CSS_FILENAME;
+
+        if ($css === '') {
+            if (file_exists($css_path)) {
+                wp_delete_file($css_path);
+            }
+            return;
+        }
+
+        wp_mkdir_p($upload_paths['dir']);
+        file_put_contents($css_path, $css);
     }
 
     private function reloadConfig($accountId, $siteId, $siteKey)
