@@ -19,6 +19,12 @@ if (!defined('ABSPATH')) {
 if (file_exists(filename: SMARTCLOUD_WPSUITE_PATH . 'model.php')) {
     require_once SMARTCLOUD_WPSUITE_PATH . 'model.php';
 }
+if (
+    !class_exists('\\SmartCloud\\WPSuite\\Hub\\Abilities\\Product_Provider_Base', false)
+    && file_exists(filename: SMARTCLOUD_WPSUITE_PATH . 'abilities.php')
+) {
+    require_once SMARTCLOUD_WPSUITE_PATH . 'abilities.php';
+}
 
 const VERSION_WEBCRYPTO = '1.1.5';
 const VERSION_AMPLIFY = '1.1.6';
@@ -355,12 +361,185 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
         return str_replace(array("\r\n", "\r"), "\n", trim($value));
     }
 
+    private function sanitizeThemeCssStylesheet(string $css): string
+    {
+        $css = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/', '', $css);
+        if (!is_string($css) || $css === '') {
+            return '';
+        }
+
+        $css = preg_replace('!/\*.*?\*/!s', '', $css);
+        if (!is_string($css) || trim($css) === '') {
+            return '';
+        }
+
+        $sanitized_rules = array();
+        $length = strlen($css);
+        $rule_start = 0;
+        $block_start = 0;
+        $depth = 0;
+        $quote = '';
+        $prelude = '';
+
+        for ($index = 0; $index < $length; $index++) {
+            $char = $css[$index];
+
+            if ($quote !== '') {
+                if ($char === '\\') {
+                    $index++;
+                    continue;
+                }
+
+                if ($char === $quote) {
+                    $quote = '';
+                }
+
+                continue;
+            }
+
+            if ($char === '"' || $char === "'") {
+                $quote = $char;
+                continue;
+            }
+
+            if ($char === '{') {
+                if ($depth === 0) {
+                    $prelude = trim(substr($css, $rule_start, $index - $rule_start));
+                    $block_start = $index + 1;
+                }
+
+                $depth++;
+                continue;
+            }
+
+            if ($char === '}') {
+                if ($depth === 0) {
+                    continue;
+                }
+
+                $depth--;
+                if ($depth !== 0) {
+                    continue;
+                }
+
+                $body = substr($css, $block_start, $index - $block_start);
+                $sanitized_rule = $this->sanitizeThemeCssRule($prelude, $body);
+                if ($sanitized_rule !== '') {
+                    $sanitized_rules[] = $sanitized_rule;
+                }
+
+                $rule_start = $index + 1;
+                $prelude = '';
+                continue;
+            }
+
+            if ($char === ';' && $depth === 0) {
+                $rule_start = $index + 1;
+            }
+        }
+
+        return trim(implode("\n\n", $sanitized_rules));
+    }
+
+    private function sanitizeThemeCssRule(string $prelude, string $body): string
+    {
+        $prelude = $this->sanitizeThemeCssPrelude($prelude);
+        if ($prelude === '') {
+            return '';
+        }
+
+        $lower_prelude = strtolower($prelude);
+        if ($this->isThemeCssContainerAtRule($lower_prelude)) {
+            $sanitized_body = $this->sanitizeThemeCssStylesheet($body);
+            if ($sanitized_body === '') {
+                return '';
+            }
+
+            return $prelude . " {\n" . $sanitized_body . "\n}";
+        }
+
+        $sanitized_body = $this->sanitizeThemeCssDeclarationBlock($body);
+        if ($sanitized_body === '') {
+            return '';
+        }
+
+        return $prelude . " {\n  " . $sanitized_body . "\n}";
+    }
+
+    private function sanitizeThemeCssPrelude(string $prelude): string
+    {
+        $prelude = preg_replace('/[\x00-\x1F\x7F]+/', ' ', trim($prelude));
+        if (!is_string($prelude) || $prelude === '') {
+            return '';
+        }
+
+        $prelude = preg_replace('/\s+/', ' ', $prelude);
+        if (!is_string($prelude) || $prelude === '') {
+            return '';
+        }
+
+        if (str_contains($prelude, '{') || str_contains($prelude, '}') || str_contains($prelude, ';')) {
+            return '';
+        }
+
+        $lower_prelude = strtolower($prelude);
+        if (str_starts_with($lower_prelude, '@import') || str_starts_with($lower_prelude, '@charset') || str_starts_with($lower_prelude, '@namespace')) {
+            return '';
+        }
+
+        if (
+            str_starts_with($lower_prelude, '@')
+            && !$this->isThemeCssContainerAtRule($lower_prelude)
+            && !str_starts_with($lower_prelude, '@font-face')
+        ) {
+            return '';
+        }
+
+        return $prelude;
+    }
+
+    private function isThemeCssContainerAtRule(string $prelude): bool
+    {
+        foreach (array('@media', '@supports', '@container', '@layer', '@keyframes', '@-webkit-keyframes', '@-moz-keyframes', '@-o-keyframes') as $prefix) {
+            if (str_starts_with($prelude, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function sanitizeThemeCssDeclarationBlock(string $declarations): string
+    {
+        $declarations = trim($declarations);
+        if ($declarations === '') {
+            return '';
+        }
+
+        if (!function_exists('safecss_filter_attr')) {
+            return sanitize_textarea_field($declarations);
+        }
+
+        $sanitized = safecss_filter_attr($declarations);
+        if (!is_string($sanitized)) {
+            return '';
+        }
+
+        $sanitized = trim($sanitized);
+        if ($sanitized === '') {
+            return '';
+        }
+
+        return rtrim(str_replace("\n", "\n  ", $sanitized), ';') . ';';
+    }
+
     private function persistWpsuiteThemeCss(string $css): void
     {
         $upload_paths = $this->getHubUploadPaths();
         $css_path = $upload_paths['dir'] . WPSUITE_THEME_CSS_FILENAME;
+        $sanitized_css = $this->sanitizeThemeCssStylesheet($css);
 
-        if ($css === '') {
+        if ($sanitized_css === '') {
             if (file_exists($css_path)) {
                 wp_delete_file($css_path);
             }
@@ -368,7 +547,7 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
         }
 
         wp_mkdir_p($upload_paths['dir']);
-        file_put_contents($css_path, $css);
+        file_put_contents($css_path, $sanitized_css);
     }
 
     private function reloadConfig($accountId, $siteId, $siteKey)
