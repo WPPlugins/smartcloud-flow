@@ -74,6 +74,32 @@ if (!empty($smartcloud_flow_wp_context)) {
     $smartcloud_flow_attributes['wpContext'] = $smartcloud_flow_wp_context;
 }
 
+$smartcloud_flow_target_source = isset($smartcloud_flow_attributes['contentTargetSource'])
+    ? (string) $smartcloud_flow_attributes['contentTargetSource']
+    : 'wordpress-context';
+$smartcloud_flow_content_ref = null;
+if ($smartcloud_flow_target_source === 'wordpress-context' && $smartcloud_flow_post_id && $smartcloud_flow_post_type !== '') {
+    $smartcloud_flow_content_ref = [
+        'namespace' => 'wordpress',
+        'type' => $smartcloud_flow_post_type,
+        'id' => (string) $smartcloud_flow_post_id,
+    ];
+} elseif ($smartcloud_flow_target_source === 'explicit') {
+    $smartcloud_flow_target_namespace = trim((string) ($smartcloud_flow_attributes['targetNamespace'] ?? ''));
+    $smartcloud_flow_target_type = trim((string) ($smartcloud_flow_attributes['targetType'] ?? ''));
+    $smartcloud_flow_target_id = trim((string) ($smartcloud_flow_attributes['targetId'] ?? ''));
+    if ($smartcloud_flow_target_namespace !== '' && $smartcloud_flow_target_type !== '' && $smartcloud_flow_target_id !== '') {
+        $smartcloud_flow_content_ref = [
+            'namespace' => $smartcloud_flow_target_namespace,
+            'type' => $smartcloud_flow_target_type,
+            'id' => $smartcloud_flow_target_id,
+        ];
+    }
+}
+if (is_array($smartcloud_flow_content_ref)) {
+    $smartcloud_flow_attributes['contentRef'] = $smartcloud_flow_content_ref;
+}
+
 // Encode all attributes into a single data-config attribute
 $smartcloud_flow_form_config = base64_encode(wp_json_encode($smartcloud_flow_attributes));
 
