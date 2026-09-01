@@ -74,6 +74,70 @@
       "role": "content",
       "default": "desc"
     },
+    "showRatingSummary": {
+      "type": "boolean",
+      "role": "content",
+      "default": true
+    },
+    "showRatingFilter": {
+      "type": "boolean",
+      "role": "content",
+      "default": true
+    },
+    "ratingFilterOperator": {
+      "type": "string",
+      "role": "content",
+      "default": "all"
+    },
+    "ratingFilterValue": {
+      "type": "number",
+      "role": "content",
+      "default": 5
+    },
+    "allRatingsLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "atLeastLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "atMostLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "averageRatingLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "exactlyLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "filterRatingsLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "ratingCountLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "ratingCountPluralLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "ratingDistributionLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "ratingValueLabel": {
+      "type": "string",
+      "role": "content"
+    },
+    "ratingValueTemplate": {
+      "type": "string",
+      "role": "content"
+    },
     "title": {
       "type": "string",
       "role": "content"
