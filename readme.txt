@@ -5,7 +5,7 @@ Tags: forms, workflows, gutenberg, aws, automation
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.2.4
+Stable tag: 1.2.5
 License: MIT
 License URI: https://mit-license.org/
 Text Domain: smartcloud-flow
@@ -222,6 +222,9 @@ Flow Pro includes additional functionality such as backend-powered submissions m
 
 == Changelog ==
 
+= 1.2.5 =
+* Packaging: Reissued the governed form registration and localization fixes from 1.2.4 as a clean WordPress.org release.
+
 = 1.2.4 =
 * Composer: Corrected the registered Group, Stack, and Grid block contracts used for governed Flow materialization.
 * Composer: Allows canonical headings, paragraphs, and Buttons inside governed success states so complete localized contact forms validate without Custom HTML.
@@ -391,6 +394,9 @@ Flow Pro includes additional functionality such as backend-powered submissions m
 * Optional Pro integration with the WP Suite Flow Backend and Gatey-aware authenticated API access.
 
 == Upgrade Notice ==
+
+= 1.2.5 =
+Use this release instead of 1.2.4 when installing the governed layout, Checkbox Group, Hidden Field, and native success-state localization fixes from WordPress.org.
 
 = 1.2.4 =
 Composer-authored forms can now preserve registered layout, Checkbox Group, Hidden Field, and native success-state blocks during governed localization.
