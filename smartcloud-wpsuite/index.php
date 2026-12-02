@@ -22,6 +22,7 @@ if (file_exists(filename: SMARTCLOUD_WPSUITE_PATH . 'custom-translations.php')) 
 }
 require_once SMARTCLOUD_WPSUITE_PATH . 'navigation.php';
 require_once SMARTCLOUD_WPSUITE_PATH . 'backend-profiles.php';
+require_once SMARTCLOUD_WPSUITE_PATH . 'deployment-review.php';
 BackendProfiles::boot();
 if (
     !class_exists('\\SmartCloud\\WPSuite\\Hub\\Abilities\\Product_Provider_Base', false)
@@ -31,7 +32,7 @@ if (
 }
 
 const VERSION_WEBCRYPTO = '1.1.8';
-const VERSION_AMPLIFY = '1.1.9';
+const VERSION_AMPLIFY = '1.1.20';
 const VERSION_MANTINE = '1.0.8';
 const WPSUITE_CUSTOM_CSS_STYLESHEET = 'smartcloud-wpsuiteio-theme';
 const WPSUITE_CUSTOM_CSS_SECTION = 'smartcloud_wpsuiteio_theme_css';
@@ -58,11 +59,21 @@ function amplifyVendorDigest(string $assetPath): string
     return hash_file('sha256', $assetPath);
 }
 
+function amplifyFrontendUiUrl(): ?string
+{
+    $ui = 'assets/js/amplify-ui.min.js';
+    if (!is_file(SMARTCLOUD_WPSUITE_PATH . $ui) || !is_file(SMARTCLOUD_WPSUITE_PATH . 'assets/js/amplify-sdk.min.js')) {
+        return null;
+    }
+    return add_query_arg('ver', VERSION_AMPLIFY, SMARTCLOUD_WPSUITE_URL . $ui);
+}
+
 class HubAdmin
 {
     private SiteSettings $siteSettings;
     private CustomTranslationsCatalog $customTranslations;
     private string $legacyThemeCss = '';
+    private bool $bootstrapEnqueued = false;
     private ?AdminNavigation $navigation = null;
 
     public function __construct()
@@ -102,6 +113,7 @@ class HubAdmin
         BackendProfiles::setValidator(fn(SiteSettings $settings) => $this->readConnectionConfig($settings, $settings->workspaceId, $settings->siteId, $settings->siteKey));
         add_filter('smartcloud_wpsuite_replace_theme_css_fragment', array($this, 'replaceThemeCssFragment'), 10, 3);
         add_filter('smartcloud_wpsuite_custom_translations_url', array($this, 'filterCustomTranslationsUrl'));
+        add_filter('smartcloud_wpsuite_apply_platform_deployment_candidate', array($this, 'applyPlatformDeploymentCandidate'), 10, 2);
         $this->registerRestRoutes();
     }
 
@@ -183,12 +195,15 @@ class HubAdmin
         add_action('customize_register', array($this, 'registerThemeCssCustomizer'));
         add_action('admin_init', array($this, 'migrateLegacyStorage'));
         add_action('admin_menu', array($this, 'mergeLegacyAdminMenu'), PHP_INT_MAX);
+        (new DeploymentReview())->boot();
         $this->navigation = new AdminNavigation($this);
         add_action('admin_menu', array($this->navigation, 'registerMenus'), PHP_INT_MAX);
         add_filter('smartcloud_wpsuite_theme_css_url', array($this, 'filterThemeCssUrl'));
         add_filter('smartcloud_wpsuite_theme_css_urls', array($this, 'filterThemeCssUrls'));
-        add_action('wp_head', array($this, 'addMainScript', ), 1);
-        add_action('admin_head', array($this, 'addMainScript'), 1);
+        add_action('wp_enqueue_scripts', array($this, 'addMainScript'), PHP_INT_MAX);
+        add_action('admin_enqueue_scripts', array($this, 'addMainScript'), PHP_INT_MAX);
+        add_action('wp_head', array($this, 'printBootstrap'), 1);
+        add_action('admin_head', array($this, 'printBootstrap'), 1);
 
         // Front‑end assets + shortcodes
         add_action('wp_enqueue_scripts', array($this, 'enqueueScripts', ), 10);
@@ -415,6 +430,9 @@ class HubAdmin
      */
     public function addMainScript(): void
     {
+        if ($this->bootstrapEnqueued) {
+            return;
+        }
         $data = array(
             'restUrl' => rest_url(SMARTCLOUD_WPSUITE_CANONICAL_SLUG . '/v1'),
             'uploadUrl' => $this->getVirtualAssetBaseUrl(),
@@ -470,7 +488,17 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
         // The data is JSON-encoded with HTML-significant characters escaped.
         // KSES must not process JavaScript because it corrupts valid CSS selectors
         // embedded in the site settings and can turn this whole bootstrap invalid.
-        wp_print_inline_script_tag($js);
+        wp_register_script('smartcloud-wpsuite-bootstrap', false, array(), SMARTCLOUD_WPSUITE_VERSION, false);
+        wp_enqueue_script('smartcloud-wpsuite-bootstrap');
+        $this->bootstrapEnqueued = true;
+        wp_add_inline_script('smartcloud-wpsuite-bootstrap', $js, 'before');
+    }
+
+    /** Print the queued bootstrap before other head callbacks use the global. */
+    public function printBootstrap(): void
+    {
+        $this->addMainScript();
+        wp_print_scripts(array('smartcloud-wpsuite-bootstrap'));
     }
 
     /**
@@ -478,34 +506,65 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
      */
     public function enqueueScripts(): void
     {
+        wp_register_script('smartcloud-wpsuite-bootstrap', false, array(), SMARTCLOUD_WPSUITE_VERSION, false);
+        $scriptArgs = array('in_footer' => true, 'strategy' => 'defer');
         wp_register_script(
             'smartcloud-wpsuite-webcrypto-vendor',
             SMARTCLOUD_WPSUITE_URL . 'assets/js/webcrypto-vendor.min.js',
             array(),
-            \SmartCloud\WPSuite\Hub\VERSION_WEBCRYPTO,
-            array('in_footer' => true, 'strategy' => 'defer')
+            VERSION_WEBCRYPTO,
+            $scriptArgs
+        );
+        // The frontend configuration reader returns before importing JOSE
+        // on sites without a subscription. Keep the full handle available
+        // for callers that explicitly need the crypto runtime.
+        wp_register_script(
+            'smartcloud-wpsuite-config-crypto',
+            false,
+            $this->siteSettings->subscriber ? array('smartcloud-wpsuite-webcrypto-vendor') : array(),
+            VERSION_WEBCRYPTO,
+            true
         );
 
-        wp_register_script(
-            'smartcloud-wpsuite-amplify-vendor',
-            SMARTCLOUD_WPSUITE_URL . 'assets/js/amplify-vendor.min.js',
-            array("react", "react-dom"),
-            \SmartCloud\WPSuite\Hub\VERSION_AMPLIFY . '-' . substr(amplifyVendorDigest(SMARTCLOUD_WPSUITE_PATH . 'assets/js/amplify-vendor.min.js'), 0, 16),
-            array('in_footer' => true, 'strategy' => 'defer')
-        );
+        $react = array('react', 'react-dom', 'react-jsx-runtime');
+        if (!is_admin() && amplifyFrontendUiUrl() !== null) {
+            wp_register_script(
+                'smartcloud-wpsuite-amplify-sdk',
+                SMARTCLOUD_WPSUITE_URL . 'assets/js/amplify-sdk.min.js',
+                $react,
+                VERSION_AMPLIFY,
+                $scriptArgs
+            );
+            wp_register_script(
+                'smartcloud-wpsuite-amplify-vendor',
+                SMARTCLOUD_WPSUITE_URL . 'assets/js/amplify-ui.min.js',
+                array('smartcloud-wpsuite-amplify-sdk'),
+                VERSION_AMPLIFY,
+                $scriptArgs
+            );
+        } else {
+            wp_register_script(
+                'smartcloud-wpsuite-amplify-vendor',
+                SMARTCLOUD_WPSUITE_URL . 'assets/js/amplify-vendor.min.js',
+                $react,
+                VERSION_AMPLIFY . '-' . substr(amplifyVendorDigest(SMARTCLOUD_WPSUITE_PATH . 'assets/js/amplify-vendor.min.js'), 0, 16),
+                $scriptArgs
+            );
+        }
 
         wp_register_script(
             'smartcloud-wpsuite-mantine-vendor',
             SMARTCLOUD_WPSUITE_URL . 'assets/js/mantine-vendor.min.js',
-            array("react", "react-dom"),
-            \SmartCloud\WPSuite\Hub\VERSION_MANTINE,
+            array("react", "react-dom", "react-jsx-runtime"),
+            \SmartCloud\WPSuite\Hub\VERSION_MANTINE . '-' . substr((string) hash_file('sha256', SMARTCLOUD_WPSUITE_PATH . 'assets/js/mantine-vendor.min.js'), 0, 16),
             array('in_footer' => true, 'strategy' => 'defer')
         );
 
-        $main_script_dependencies = $this->getAssetDependencies(SMARTCLOUD_WPSUITE_PATH . 'main.asset.php');
-        wp_enqueue_script('smartcloud-wpsuite-main-script', SMARTCLOUD_WPSUITE_URL . 'main.js', $main_script_dependencies, SMARTCLOUD_WPSUITE_VERSION, array('in_footer' => true, 'strategy' => 'defer'));
-
-        //wp_add_inline_script('smartcloud-wpsuite-main-script', $js, 'before');
+        // The shared main bundle mounts the site-wide reCAPTCHA provider only when configured.
+        if ($this->siteSettings->renderRecaptchaProvider && trim($this->siteSettings->reCaptchaPublicKey) !== '') {
+            $main_script_dependencies = array_values(array_unique(array_merge(array('smartcloud-wpsuite-bootstrap'), $this->getAssetDependencies(SMARTCLOUD_WPSUITE_PATH . 'main.asset.php'))));
+            wp_enqueue_script('smartcloud-wpsuite-main-script', SMARTCLOUD_WPSUITE_URL . 'main.js', $main_script_dependencies, SMARTCLOUD_WPSUITE_VERSION, array('in_footer' => true, 'strategy' => 'defer'));
+        }
     }
 
     private function getAssetDependencies(string $asset_path): array
@@ -550,14 +609,15 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
             wp_register_script(
                 'smartcloud-wpsuite-mantine-vendor',
                 SMARTCLOUD_WPSUITE_URL . 'assets/js/mantine-vendor.min.js',
-                array('react', 'react-dom'),
-                VERSION_MANTINE,
+                array('react', 'react-dom', 'react-jsx-runtime'),
+                VERSION_MANTINE . '-' . substr((string) hash_file('sha256', SMARTCLOUD_WPSUITE_PATH . 'assets/js/mantine-vendor.min.js'), 0, 16),
                 array('in_footer' => true, 'strategy' => 'defer')
             );
 
             $script_dependencies = array_merge(
                 $this->getAssetDependencies(SMARTCLOUD_WPSUITE_PATH . 'admin.asset.php'),
                 array(
+                    'smartcloud-wpsuite-bootstrap',
                     'smartcloud-wpsuite-webcrypto-vendor',
                     'smartcloud-wpsuite-mantine-vendor',
                 )
@@ -568,7 +628,7 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
 
             if ($hook === $connect_suffix) {
                 $page = 'connect';
-            } elseif ($hook === $settings_suffix || (($_GET['page'] ?? '') === SMARTCLOUD_WPSUITE_CANONICAL_SLUG . '-advanced' && current_user_can('manage_options'))) {
+            } elseif ($hook === $settings_suffix || (isset($_GET['page']) && is_string($_GET['page']) && sanitize_key(wp_unslash($_GET['page'])) === SMARTCLOUD_WPSUITE_CANONICAL_SLUG . '-advanced' && current_user_can('manage_options'))) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin navigation selector.
                 $page = 'settings';
             } else {
                 $page = '';
@@ -628,8 +688,8 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
 
     public function renderAdminPage()
     {
-        $page = isset($_GET['page']) && is_string($_GET['page'])
-            ? sanitize_key(wp_unslash($_GET['page']))
+        $page = isset($_GET['page']) && is_string($_GET['page']) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin navigation selector.
+            ? sanitize_key(wp_unslash($_GET['page'])) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin navigation selector.
             : SMARTCLOUD_WPSUITE_CANONICAL_SLUG;
         $navigation = $this->navigation?->bootstrap($page);
         if ($navigation !== null) {
@@ -700,6 +760,26 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
         );
         register_rest_route(SMARTCLOUD_WPSUITE_CANONICAL_SLUG . '/v1', '/custom-translations', $translation_routes);
         register_rest_route(SMARTCLOUD_WPSUITE_LEGACY_SLUG . '/v1', '/custom-translations', $translation_routes);
+    }
+
+    /** Apply only reviewed reCAPTCHA fields through the normal site-settings validator. */
+    public function applyPlatformDeploymentCandidate(mixed $previous, array $values): bool|WP_Error
+    {
+        if (!current_user_can('manage_options')) return new WP_Error('forbidden', 'Forbidden.');
+        $allowed = array_intersect_key($values, array_flip(array('reCaptchaPublicKey', 'useRecaptchaEnterprise')));
+        if (count($allowed) !== 2 || (isset($allowed['reCaptchaPublicKey']) && !is_string($allowed['reCaptchaPublicKey']))
+            || (isset($allowed['useRecaptchaEnterprise']) && !is_bool($allowed['useRecaptchaEnterprise']))) {
+            return new WP_Error('invalid_platform_candidate', 'Invalid reCAPTCHA recommendation.');
+        }
+        $raw = get_option(SMARTCLOUD_WPSUITE_CANONICAL_SLUG . '/site-settings', null);
+        if ($raw === null) $raw = get_option(SMARTCLOUD_WPSUITE_LEGACY_SLUG . '/site-settings', array());
+        $this->siteSettings = BackendProfiles::settings() ?? SiteSettings::fromArray(is_object($raw) ? get_object_vars($raw) : (is_array($raw) ? $raw : array()));
+        $payload = array_replace(get_object_vars($this->siteSettings), $allowed);
+        $request = new WP_REST_Request('POST');
+        $request->set_body(wp_json_encode($payload));
+        $result = $this->updateSiteSettings($request);
+        if (is_wp_error($result)) return $result;
+        return $result instanceof WP_REST_Response && $result->get_status() === 200 && !empty($result->get_data()['success']) ? true : new WP_Error('platform_save_failed', 'Platform settings could not be saved.');
     }
 
     public function updateSiteSettings(WP_REST_Request $request)
@@ -925,7 +1005,7 @@ var WpSuite = __wpsuiteGlobal.WpSuite;
             || $settings->siteKey !== $siteKey) return null;
         $api_base = $settings->platformApiBaseUrl;
         if ($api_base === '') {
-            $api_base = strtolower((string) parse_url(get_site_url(), PHP_URL_HOST)) === 'dev.wpsuite.io'
+            $api_base = strtolower((string) wp_parse_url(get_site_url(), PHP_URL_HOST)) === 'dev.wpsuite.io'
                 ? 'https://api-dev.wpsuite.io'
                 : 'https://api.wpsuite.io';
             $api_base = BackendProfiles::legacyApiBase($api_base);

@@ -93,7 +93,7 @@ final class AdminNavigation
             $this->hideMenuRow($parent . '-advanced');
             add_action('load-' . get_plugin_page_hookname($parent . '-advanced', $parent), static function () use ($parent): void {
                 $args = array('page' => $parent . '-settings');
-                if (isset($_GET['section']) && is_string($_GET['section'])) { $args['section'] = sanitize_key(wp_unslash($_GET['section'])); }
+                if (isset($_GET['section']) && is_string($_GET['section'])) { $args['section'] = sanitize_key(wp_unslash($_GET['section'])); } // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation or redirect; no state mutation.
                 wp_safe_redirect(add_query_arg($args, admin_url('admin.php')));
                 exit;
             });
@@ -130,7 +130,7 @@ final class AdminNavigation
         $submenu[$parent] = $rows;
         add_filter('submenu_file', array($this, 'highlightSubmenu'), PHP_INT_MAX);
         add_filter('parent_file', array($this, 'highlightParent'), PHP_INT_MAX);
-        add_action('admin_head', array($this, 'renderMenuStyles'));
+        add_action('admin_enqueue_scripts', array($this, 'enqueueMenuStyles'));
         add_action('admin_enqueue_scripts', array($this, 'enqueueNative'));
         new AdminTopNavigation($this);
     }
@@ -154,19 +154,19 @@ final class AdminNavigation
             if ($entry['has_reset'] && current_user_can('manage_options') && current_user_can($entry['required_capability'])) {
                 echo '<div id="wpsuite-config-reset" data-reset-url="' . esc_url(rest_url('smartcloud-wpsuite/v1/admin-resets/' . $entry['id'])) . '" data-rest-nonce="' . esc_attr(wp_create_nonce('wp_rest')) . '"></div>';
             }
-            do_action($originalHook);
+            do_action($originalHook); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Replay the registered original WordPress admin hook for backward compatibility.
         } : array($this->hub, 'renderAdminPage');
         if ($detailHook !== null) {
             $callback = function () use ($detailHook, $entry): void {
                 $this->hub->renderAdminPage();
                 echo '<section id="wpsuite-product-details" data-wpsuite-product="' . esc_attr($entry['id']) . '" aria-label="' . esc_attr($entry['label']) . '" hidden>';
-                do_action($detailHook);
+                do_action($detailHook); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Replay the registered original WordPress admin hook for backward compatibility.
                 echo '</section>';
             };
             add_action('load-' . $detailHook, function () use ($slug): void {
                 $args = array('page' => $slug, 'panel' => 'details');
                 foreach (array('section', 'aikit-page') as $key) {
-                    if (isset($_GET[$key]) && is_string($_GET[$key])) { $args[$key] = sanitize_key(wp_unslash($_GET[$key])); }
+                    if (isset($_GET[$key]) && is_string($_GET[$key])) { $args[$key] = sanitize_key(wp_unslash($_GET[$key])); } // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation or redirect; no state mutation.
                 }
                 wp_safe_redirect(add_query_arg($args, admin_url('admin.php')));
                 exit;
@@ -203,9 +203,14 @@ final class AdminNavigation
         }
     }
 
-    public function renderMenuStyles(): void
+    public function enqueueMenuStyles(): void
     {
-        echo '<style id="wpsuite-navigation-menu">#adminmenu .wpsuite-legacy-destination{display:none!important}#adminmenu .wpsuite-secondary-destination{display:none!important}</style>';
+        if (wp_style_is('wpsuite-navigation-menu', 'enqueued')) {
+            return;
+        }
+        wp_register_style('wpsuite-navigation-menu', false, array(), SMARTCLOUD_WPSUITE_VERSION);
+        wp_enqueue_style('wpsuite-navigation-menu');
+        wp_add_inline_style('wpsuite-navigation-menu', '#adminmenu .wpsuite-legacy-destination{display:none!important}#adminmenu .wpsuite-secondary-destination{display:none!important}');
     }
 
     public function highlightSubmenu(?string $submenuFile): ?string
@@ -239,8 +244,8 @@ final class AdminNavigation
         if (basename($parts['path'] ?? '') !== ($GLOBALS['pagenow'] ?? '')) { return false; }
         parse_str($parts['query'] ?? '', $query);
         foreach ($query as $key => $value) {
-            $actual = $_GET[$key] ?? ($key === 'page' ? ($GLOBALS['plugin_page'] ?? null) : null);
-            if (!is_string($actual) || wp_unslash($actual) !== $value) { return false; }
+            $actual = isset($_GET[$key]) && is_string($_GET[$key]) ? sanitize_text_field(wp_unslash($_GET[$key])) : ($key === 'page' ? ($GLOBALS['plugin_page'] ?? null) : null); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation or redirect; no state mutation.
+            if (!is_string($actual) || $actual !== $value) { return false; }
         }
         return true;
     }
@@ -252,11 +257,12 @@ final class AdminNavigation
             return null;
         }
         $parent = SMARTCLOUD_WPSUITE_CANONICAL_SLUG;
-        $page = $GLOBALS['plugin_page'] ?? ($_GET['page'] ?? '');
+        $page = $GLOBALS['plugin_page'] ?? (isset($_GET['page']) && is_string($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : ''); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation or redirect; no state mutation.
         $page = is_string($page) && ($GLOBALS['pagenow'] ?? '') === 'admin.php' ? wp_unslash($page) : '';
         $advanced = $page === $parent . '-advanced' || isset($this->legacyDestinations[$page]) || $this->isAdvancedRequest();
+        $deploymentReview = $page === $parent . '-deployment-review' && current_user_can('manage_options');
         $capabilityPages = array_map(fn(array $entry): string => $this->capabilitySlug($entry['id']), $this->capabilities);
-        if ($page !== $parent && !$advanced && !in_array($page, $capabilityPages, true)) {
+        if ($page !== $parent && !$advanced && !$deploymentReview && !in_array($page, $capabilityPages, true)) {
             return null;
         }
         $names = array('gatey' => 'Gatey', 'smartcloud-ai-kit' => 'AI-Kit', 'smartcloud-agent-composer' => 'Agent Composer', 'smartcloud-flow' => 'Flow', 'smartcloud-static-publisher' => 'Static Publisher');
@@ -279,11 +285,15 @@ final class AdminNavigation
                 $groups['wpsuite-platform'] = array('label' => __('Platform', 'smartcloud-flow'), 'links' => array(array('label' => __('Platform Settings', 'smartcloud-flow'), 'url' => $url)));
             }
         }
+        $review = class_exists(DeploymentReview::class) ? new DeploymentReview() : null;
+        $reviewConnected = $review !== null && $review->connected();
         return array(
             'overview_url' => admin_url('admin.php?page=' . $parent),
             'advanced_url' => admin_url('admin.php?page=' . $parent . '-settings'),
-            'active' => in_array($page, array($parent . '-settings', $parent . '-advanced'), true) ? 'platform' : ($page === $parent ? 'overview' : ''),
+            'active' => $deploymentReview ? 'deployment-review' : (in_array($page, array($parent . '-settings', $parent . '-advanced'), true) ? 'platform' : ($page === $parent ? 'overview' : '')),
             'can_manage_connection' => current_user_can('manage_options'),
+            'deployment_review_url' => $reviewConnected ? DeploymentReview::url() : null,
+            'deployment_review_pending' => $reviewConnected && $review->hasPending(),
             'groups' => array_values($groups),
         );
     }
@@ -296,7 +306,7 @@ final class AdminNavigation
     public function enqueueNative(string $hook): void
     {
         // Overview needs only small read-only probes, not entire plugin admin UIs.
-        if (($_GET['page'] ?? '') === SMARTCLOUD_WPSUITE_CANONICAL_SLUG) {
+        if (isset($_GET['page']) && is_string($_GET['page']) && sanitize_key(wp_unslash($_GET['page'])) === SMARTCLOUD_WPSUITE_CANONICAL_SLUG) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation or redirect; no state mutation.
             foreach ($this->capabilities as $entry) {
                 if (is_callable($entry['backend_enqueue']) && current_user_can($entry['required_capability'])) {
                     ($entry['backend_enqueue'])();
@@ -362,6 +372,8 @@ final class AdminNavigation
         if ($view === '') {
             return null;
         }
+        $review = $view === 'overview' && class_exists(DeploymentReview::class) ? new DeploymentReview() : null;
+        $reviewPending = $review !== null && $review->hasPending();
         return array(
             'schema_version' => 1,
             'view' => $view,
@@ -369,6 +381,8 @@ final class AdminNavigation
             'overview_url' => admin_url('admin.php?page=' . $parent),
             'advanced_url' => admin_url('admin.php?page=' . $parent . '-settings'),
             'can_manage_connection' => current_user_can('manage_options'),
+            'deployment_review_url' => $reviewPending ? DeploymentReview::url() : null,
+            'deployment_review_pending' => $reviewPending,
             'rest_nonce' => wp_create_nonce('wp_rest'),
             'capabilities' => $public,
             'platform_links' => current_user_can('manage_options') ? array(array(
